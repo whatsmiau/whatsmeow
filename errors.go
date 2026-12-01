@@ -24,7 +24,7 @@ var (
 	ErrMessageTimedOut        = errors.New("timed out waiting for message send response")
 	ErrMessageNotSent         = errors.New("message was not sent")
 	ErrMessageDeliveryUnknown = errors.New("message delivery outcome is unknown")
-	ErrMessageStoreFailed = errors.New("failed to store outgoing message locally")
+	ErrMessageStoreFailed     = errors.New("failed to store outgoing message locally")
 
 	ErrAlreadyConnected = errors.New("websocket is already connected")
 
