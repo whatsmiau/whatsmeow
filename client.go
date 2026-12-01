@@ -1042,7 +1042,21 @@ func (cli *Client) sendNodeAndGetData(ctx context.Context, node waBinary.Node) (
 	if !cli.isKeepAliveNode(&node) {
 		cli.sendLog.Debugf("%s", &node)
 	}
-	return payload, sock.SendFrame(ctx, payload)
+	if node.Tag == "message" {
+		if err := ctx.Err(); err != nil {
+			return payload, err
+		}
+		writeStarted, sendErr := sock.SendFrameWithWriteStatus(ctx, payload)
+		if writeStarted {
+			markMessageTransmissionAttempted(ctx, node.Tag)
+		}
+		if sendErr == nil {
+			markMessageFrameWriteSucceeded(ctx, node.Tag)
+		}
+		return payload, sendErr
+	}
+	err = sock.SendFrame(ctx, payload)
+	return payload, err
 }
 
 func (cli *Client) sendNode(ctx context.Context, node waBinary.Node) error {
