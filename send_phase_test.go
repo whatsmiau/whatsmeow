@@ -5,7 +5,10 @@ import (
 	"errors"
 	"testing"
 
+	"go.mau.fi/whatsmeow/proto/waE2E"
 	waSocket "go.mau.fi/whatsmeow/socket"
+	"go.mau.fi/whatsmeow/store"
+	"go.mau.fi/whatsmeow/types"
 )
 
 func TestWrapMessageSendErrorTracksTransmissionPhase(t *testing.T) {
@@ -35,11 +38,11 @@ func TestWrapMessageSendErrorTracksTransmissionPhase(t *testing.T) {
 	if got := wrapMessageSendError(storeErr, &sendMessagePhase{}); got != storeErr {
 		t.Fatalf("specific store error was replaced: %v", got)
 	}
-	if got := wrapMessageSendError(ErrNoSession, &sendMessagePhase{}); got != ErrNoSession {
-		t.Fatalf("known sentinel error identity changed: %v", got)
-	}
-	if got := wrapMessageSendError(ErrNotConnected, &sendMessagePhase{}); got != ErrNotConnected {
-		t.Fatalf("pre-send connection error identity changed: %v", got)
+	for _, sentinel := range []error{ErrNoSession, ErrNotConnected} {
+		got := wrapMessageSendError(sentinel, &sendMessagePhase{})
+		if !errors.Is(got, ErrMessageNotSent) || !errors.Is(got, sentinel) {
+			t.Errorf("pre-transmission error %v was not marked not sent with its cause preserved: %v", sentinel, got)
+		}
 	}
 	postSendDisconnect := wrapMessageSendError(ErrNotConnected, phase)
 	if !errors.Is(postSendDisconnect, ErrMessageDeliveryUnknown) || !errors.Is(postSendDisconnect, ErrNotConnected) {
@@ -59,6 +62,58 @@ func TestWrapMessageSendErrorTracksTransmissionPhase(t *testing.T) {
 	})
 	if !errors.Is(closedDuringRetry, ErrMessageDeliveryUnknown) {
 		t.Fatalf("socket closed during retry was not marked unknown: %v", closedDuringRetry)
+	}
+
+	definitiveRejectionPhase := &sendMessagePhase{
+		messageTransmissionAttempted: true,
+		messageFrameWriteSucceeded:   true,
+	}
+	definitiveRejection := wrapMessageSendError(ErrServerReturnedError, definitiveRejectionPhase)
+	if definitiveRejection != ErrServerReturnedError {
+		t.Fatalf("definitive server rejection was changed: %v", definitiveRejection)
+	}
+
+	retriedPhase := &sendMessagePhase{
+		messageTransmissionAttempted: true,
+		messageFrameWriteSucceeded:   true,
+	}
+	retriedCtx := context.WithValue(context.Background(), sendMessagePhaseContextKey{}, retriedPhase)
+	markMessageRetryAfterUnconfirmedWrite(retriedCtx)
+	retriedRejection := wrapMessageSendError(ErrServerReturnedError, retriedPhase)
+	if !errors.Is(retriedRejection, ErrMessageDeliveryUnknown) || !errors.Is(retriedRejection, ErrServerReturnedError) {
+		t.Fatalf("server rejection after an unconfirmed first write was not marked unknown: %v", retriedRejection)
+	}
+}
+
+func TestSendMessageWithDeliveryStatusMarksPreSendErrors(t *testing.T) {
+	client := &Client{Store: &store.Device{}}
+	message := &waE2E.Message{}
+	adJID := types.JID{User: "123", Server: types.DefaultUserServer, Device: 1}
+	regularJID := types.NewJID("123", types.DefaultUserServer)
+
+	_, err := client.SendMessageWithDeliveryStatus(context.Background(), adJID, message)
+	if !errors.Is(err, ErrMessageNotSent) || !errors.Is(err, ErrRecipientADJID) {
+		t.Fatalf("new API did not classify AD JID validation as not sent: %v", err)
+	}
+	if _, err = client.SendMessage(context.Background(), adJID, message); err != ErrRecipientADJID {
+		t.Fatalf("legacy API changed AD JID validation error: %v", err)
+	}
+
+	_, err = client.SendMessageWithDeliveryStatus(context.Background(), regularJID, message)
+	if !errors.Is(err, ErrMessageNotSent) || !errors.Is(err, ErrNotLoggedIn) {
+		t.Fatalf("new API did not classify missing login as not sent: %v", err)
+	}
+	if _, err = client.SendMessage(context.Background(), regularJID, message); err != ErrNotLoggedIn {
+		t.Fatalf("legacy API changed missing login error: %v", err)
+	}
+
+	var nilClient *Client
+	_, err = nilClient.SendMessageWithDeliveryStatus(context.Background(), regularJID, message)
+	if !errors.Is(err, ErrMessageNotSent) || !errors.Is(err, ErrClientIsNil) {
+		t.Fatalf("new API did not classify nil client as not sent: %v", err)
+	}
+	if _, err = nilClient.SendMessage(context.Background(), regularJID, message); err != ErrClientIsNil {
+		t.Fatalf("legacy API changed nil client error: %v", err)
 	}
 }
 

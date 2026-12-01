@@ -135,8 +135,9 @@ type SendResponse struct {
 type sendMessagePhaseContextKey struct{}
 
 type sendMessagePhase struct {
-	messageTransmissionAttempted bool
-	messageFrameWriteSucceeded   bool
+	messageTransmissionAttempted      bool
+	messageFrameWriteSucceeded        bool
+	messageRetryAfterUnconfirmedWrite bool
 }
 
 type sendMessageDeliveryStatus interface {
@@ -163,6 +164,13 @@ func markMessageFrameWriteSucceeded(ctx context.Context, nodeTag string) {
 	}
 }
 
+func markMessageRetryAfterUnconfirmedWrite(ctx context.Context) {
+	phase, ok := ctx.Value(sendMessagePhaseContextKey{}).(*sendMessagePhase)
+	if ok && phase.messageFrameWriteSucceeded {
+		phase.messageRetryAfterUnconfirmedWrite = true
+	}
+}
+
 func wrapMessageSendError(err error, phase *sendMessagePhase) error {
 	if err == nil || phase == nil {
 		return err
@@ -172,19 +180,16 @@ func wrapMessageSendError(err error, phase *sendMessagePhase) error {
 		if errors.As(err, &deliveryErr) {
 			return err
 		}
-		// A server error response confirms that WhatsApp rejected the message.
 		if errors.Is(err, ErrServerReturnedError) {
+			if phase.messageRetryAfterUnconfirmedWrite {
+				return &MessageDeliveryUnknownError{cause: err}
+			}
 			return err
 		}
 		if !phase.messageFrameWriteSucceeded && (errors.Is(err, waSocket.ErrFrameTooLarge) || errors.Is(err, waSocket.ErrSocketClosed)) {
 			return &MessageNotSentError{cause: err}
 		}
 		return &MessageDeliveryUnknownError{cause: err}
-	}
-	if err == ErrNoSession || err == ErrNoPermissionInGroup || err == ErrInvalidInlineBotID ||
-		err == ErrRecipientADJID || err == ErrClientIsNil || err == ErrNotLoggedIn || err == ErrNotConnected ||
-		err == ErrBroadcastListUnsupported || err == ErrIQTimedOut {
-		return err
 	}
 	var deliveryErr sendMessageDeliveryStatus
 	if errors.As(err, &deliveryErr) {
@@ -258,15 +263,17 @@ func (cli *Client) SendMessageWithDeliveryStatus(ctx context.Context, to types.J
 }
 
 func (cli *Client) sendMessage(ctx context.Context, to types.JID, message *waE2E.Message, classifyDelivery bool, extra ...SendRequestExtra) (resp SendResponse, err error) {
+	var phase *sendMessagePhase
+	if classifyDelivery {
+		phase = &sendMessagePhase{}
+		defer func() { err = wrapMessageSendError(err, phase) }()
+	}
 	if cli == nil {
 		err = ErrClientIsNil
 		return
 	}
-	var phase *sendMessagePhase
-	if classifyDelivery {
-		phase = &sendMessagePhase{}
+	if phase != nil {
 		ctx = context.WithValue(ctx, sendMessagePhaseContextKey{}, phase)
-		defer func() { err = wrapMessageSendError(err, phase) }()
 	}
 	var req SendRequestExtra
 	if len(extra) > 1 {
@@ -531,6 +538,7 @@ func (cli *Client) sendMessage(ctx context.Context, to types.JID, message *waE2E
 	}
 	resp.DebugTimings.Resp = time.Since(start)
 	if isDisconnectNode(respNode) {
+		markMessageRetryAfterUnconfirmedWrite(ctx)
 		start = time.Now()
 		respNode, err = cli.retryFrame(ctx, "message send", req.ID, data, respNode, 0)
 		resp.DebugTimings.Retry = time.Since(start)
