@@ -9,6 +9,7 @@ package richresponse
 import (
 	"bytes"
 	"encoding/json"
+	"reflect"
 	"testing"
 )
 
@@ -71,5 +72,65 @@ func TestRichResponseAcceptsNewFooterAndScreenShapes(t *testing.T) {
 	}
 	if len(got.FooterSections) != 0 || len(got.EmbeddedScreens) != 0 {
 		t.Fatalf("incompatible new shapes should not populate legacy fields: %#v", got)
+	}
+}
+
+func TestRichResponseUnmarshalPartialPreservesOmittedFields(t *testing.T) {
+	got := populatedRichResponse()
+	if err := json.Unmarshal([]byte(`{"response_id":"updated"}`), &got); err != nil {
+		t.Fatalf("unmarshal partial response: %v", err)
+	}
+	if got.ResponseID != "updated" {
+		t.Fatalf("expected response ID %q, got %q", "updated", got.ResponseID)
+	}
+	if len(got.Sections) != 1 || len(got.FooterSections) != 1 || len(got.EmbeddedScreens) != 1 {
+		t.Fatalf("omitted slices were not preserved: %#v", got)
+	}
+}
+
+func TestRichResponseUnmarshalNullIsNoOp(t *testing.T) {
+	got := populatedRichResponse()
+	want := populatedRichResponse()
+	if err := json.Unmarshal([]byte("null"), &got); err != nil {
+		t.Fatalf("unmarshal null response: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("top-level null changed the response:\n got: %#v\nwant: %#v", got, want)
+	}
+}
+
+func TestRichResponseUnmarshalExplicitNullClearsOnlyPresentSlice(t *testing.T) {
+	got := populatedRichResponse()
+	if err := json.Unmarshal([]byte(`{"sections":null}`), &got); err != nil {
+		t.Fatalf("unmarshal explicit null slice: %v", err)
+	}
+	if got.Sections != nil {
+		t.Fatalf("explicit null should clear sections, got %#v", got.Sections)
+	}
+	if got.ResponseID != "existing" || len(got.FooterSections) != 1 || len(got.EmbeddedScreens) != 1 {
+		t.Fatalf("explicit null changed omitted fields: %#v", got)
+	}
+}
+
+func TestRichResponseUnmarshalIncompatibleOptionalShapesPreservesLegacyFields(t *testing.T) {
+	got := populatedRichResponse()
+	const newer = `{
+		"footer_sections":{"items":[{"id":"footer-1"}]},
+		"embedded_screens":{"screens":[{"id":"screen-1"}]}
+	}`
+	if err := json.Unmarshal([]byte(newer), &got); err != nil {
+		t.Fatalf("unmarshal response with newer optional field shapes: %v", err)
+	}
+	if len(got.FooterSections) != 1 || len(got.EmbeddedScreens) != 1 {
+		t.Fatalf("incompatible optional shapes should preserve existing legacy fields: %#v", got)
+	}
+}
+
+func populatedRichResponse() RichResponse {
+	return RichResponse{
+		ResponseID:      "existing",
+		Sections:        []ViewModelContainer{{}},
+		FooterSections:  []ViewModelContainer{{}},
+		EmbeddedScreens: []json.RawMessage{json.RawMessage(`{"screen_id":"existing"}`)},
 	}
 }

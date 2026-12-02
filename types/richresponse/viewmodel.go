@@ -25,33 +25,44 @@ type RichResponse struct {
 // formats while allowing responses that use their newer, incompatible shapes.
 func (rr *RichResponse) UnmarshalJSON(data []byte) error {
 	var payload struct {
-		ResponseID      string               `json:"response_id"`
-		Sections        []ViewModelContainer `json:"sections"`
-		FooterSections  json.RawMessage      `json:"footer_sections"`
-		EmbeddedScreens json.RawMessage      `json:"embedded_screens"`
+		ResponseID      json.RawMessage `json:"response_id"`
+		Sections        json.RawMessage `json:"sections"`
+		FooterSections  json.RawMessage `json:"footer_sections"`
+		EmbeddedScreens json.RawMessage `json:"embedded_screens"`
 	}
 	if err := json.Unmarshal(data, &payload); err != nil {
 		return err
 	}
 
-	*rr = RichResponse{
-		ResponseID: payload.ResponseID,
-		Sections:   payload.Sections,
+	updated := *rr
+	if payload.ResponseID != nil {
+		if err := json.Unmarshal(payload.ResponseID, &updated.ResponseID); err != nil {
+			return err
+		}
+	}
+	if payload.Sections != nil {
+		var sections []ViewModelContainer
+		if err := json.Unmarshal(payload.Sections, &sections); err != nil {
+			return err
+		}
+		updated.Sections = sections
 	}
 	// These fields changed shape in newer responses. Ignore values that cannot
-	// be represented by the public legacy fields, but keep decoding the response.
+	// be represented by the public legacy fields, but keep decoding the response
+	// and preserve the existing value.
 	if len(payload.FooterSections) > 0 {
 		var footerSections []ViewModelContainer
 		if err := json.Unmarshal(payload.FooterSections, &footerSections); err == nil {
-			rr.FooterSections = footerSections
+			updated.FooterSections = footerSections
 		}
 	}
 	if len(payload.EmbeddedScreens) > 0 {
 		var embeddedScreens []json.RawMessage
 		if err := json.Unmarshal(payload.EmbeddedScreens, &embeddedScreens); err == nil {
-			rr.EmbeddedScreens = embeddedScreens
+			updated.EmbeddedScreens = embeddedScreens
 		}
 	}
+	*rr = updated
 	return nil
 }
 
