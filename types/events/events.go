@@ -288,8 +288,9 @@ const (
 type UnavailableType string
 
 const (
-	UnavailableTypeUnknown  UnavailableType = ""
-	UnavailableTypeViewOnce UnavailableType = "view_once"
+	UnavailableTypeUnknown    UnavailableType = ""
+	UnavailableTypeViewOnce   UnavailableType = "view_once"
+	UnavailableTypeSenderDrop UnavailableType = "sender_drop"
 )
 
 // UndecryptableMessage is emitted when receiving a new message that failed to decrypt.
@@ -329,8 +330,11 @@ type Message struct {
 	IsViewOnceV2Extension bool // True if the message was unwrapped from a ViewOnceMessageV2Extension
 	IsDocumentWithCaption bool // True if the message was unwrapped from a DocumentWithCaptionMessage
 	IsLottieSticker       bool // True if the message was unwrapped from a LottieStickerMessage
+	IsAudioSticker        bool // True if the message was unwrapped from an AudioStickerMessage
+	IsGroupMentioned      bool // True if the message was unwrapped from a GroupMentionedMessage
 	IsBotInvoke           bool // True if the message was unwrapped from a BotInvokeMessage
 	IsEdit                bool // True if the message was unwrapped from an EditedMessage
+	IsSpoiler             bool // True if the message was unwrapped from a SpoilerMessage
 
 	// If this event was parsed from a WebMessageInfo (i.e. from a history sync or unavailable message request), the source data is here.
 	SourceWebMsg *waWeb.WebMessageInfo
@@ -373,8 +377,21 @@ func (evt *FBMessage) GetArmadillo() *waArmadilloApplication.Armadillo {
 	return nil
 }
 
+// UnwrapMessage returns the innermost message without modifying the input protobuf.
+func UnwrapMessage(rawMessage *waE2E.Message) *waE2E.Message {
+	return unwrapRawMessage(&Message{RawMessage: rawMessage})
+}
+
 // UnwrapRaw fills the Message, IsEphemeral and IsViewOnce fields based on the raw message in the RawMessage field.
 func (evt *Message) UnwrapRaw() *Message {
+	unwrapRawMessage(evt)
+	if evt.Message != nil && evt.RawMessage != nil && evt.Message.MessageContextInfo == nil && evt.RawMessage.MessageContextInfo != nil {
+		evt.Message.MessageContextInfo = evt.RawMessage.MessageContextInfo
+	}
+	return evt
+}
+
+func unwrapRawMessage(evt *Message) *waE2E.Message {
 	evt.Message = evt.RawMessage
 	if evt.Message.GetDeviceSentMessage().GetMessage() != nil {
 		evt.Info.DeviceSentMeta = &types.DeviceSentMeta{
@@ -406,6 +423,18 @@ func (evt *Message) UnwrapRaw() *Message {
 		evt.IsViewOnceV2 = true
 		evt.IsViewOnceV2Extension = true
 	}
+	if evt.Message.GetSpoilerMessage().GetMessage() != nil {
+		evt.Message = evt.Message.GetSpoilerMessage().GetMessage()
+		evt.IsSpoiler = true
+	}
+	if evt.Message.GetGroupMentionedMessage().GetMessage() != nil {
+		evt.Message = evt.Message.GetGroupMentionedMessage().GetMessage()
+		evt.IsGroupMentioned = true
+	}
+	if evt.Message.GetAudioStickerMessage().GetMessage() != nil {
+		evt.Message = evt.Message.GetAudioStickerMessage().GetMessage()
+		evt.IsAudioSticker = true
+	}
 	if evt.Message.GetLottieStickerMessage().GetMessage() != nil {
 		evt.Message = evt.Message.GetLottieStickerMessage().GetMessage()
 		evt.IsLottieSticker = true
@@ -418,10 +447,7 @@ func (evt *Message) UnwrapRaw() *Message {
 		evt.Message = evt.Message.GetEditedMessage().GetMessage()
 		evt.IsEdit = true
 	}
-	if evt.Message != nil && evt.RawMessage != nil && evt.Message.MessageContextInfo == nil && evt.RawMessage.MessageContextInfo != nil {
-		evt.Message.MessageContextInfo = evt.RawMessage.MessageContextInfo
-	}
-	return evt
+	return evt.Message
 }
 
 // Deprecated: use types.ReceiptType directly
