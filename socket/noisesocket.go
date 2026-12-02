@@ -88,10 +88,15 @@ func (ns *NoiseSocket) Stop(disconnect, allowOnDisconnect bool) {
 }
 
 func (ns *NoiseSocket) SendFrame(ctx context.Context, plaintext []byte) error {
+	_, err := ns.SendFrameWithWriteStatus(ctx, plaintext)
+	return err
+}
+
+func (ns *NoiseSocket) SendFrameWithWriteStatus(ctx context.Context, plaintext []byte) (bool, error) {
 	ns.writeLock.Lock()
 	defer ns.writeLock.Unlock()
-	if ctx.Err() != nil {
-		return ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return false, err
 	}
 	// Don't reuse plaintext slice for storage as it may be needed for retries
 	ciphertext := ns.writeKey.Seal(nil, generateIV(ns.writeCounter), plaintext, nil)
@@ -102,9 +107,9 @@ func (ns *NoiseSocket) SendFrame(ctx context.Context, plaintext []byte) error {
 	}()
 	select {
 	case <-ctx.Done():
-		return ctx.Err()
+		return true, ctx.Err()
 	case retErr := <-doneChan:
-		return retErr
+		return true, retErr
 	}
 }
 

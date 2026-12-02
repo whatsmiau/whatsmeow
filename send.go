@@ -33,6 +33,7 @@ import (
 	"go.mau.fi/whatsmeow/proto/waAICommon"
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	waSocket "go.mau.fi/whatsmeow/socket"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 )
@@ -131,6 +132,72 @@ type SendResponse struct {
 	Chat types.JID
 }
 
+type sendMessagePhaseContextKey struct{}
+
+type sendMessagePhase struct {
+	messageTransmissionAttempted      bool
+	messageFrameWriteSucceeded        bool
+	messageRetryAfterUnconfirmedWrite bool
+}
+
+type sendMessageDeliveryStatus interface {
+	SendMessageDeliveryStatus() string
+}
+
+func markMessageTransmissionAttempted(ctx context.Context, nodeTag string) {
+	if nodeTag != "message" {
+		return
+	}
+	phase, ok := ctx.Value(sendMessagePhaseContextKey{}).(*sendMessagePhase)
+	if ok {
+		phase.messageTransmissionAttempted = true
+	}
+}
+
+func markMessageFrameWriteSucceeded(ctx context.Context, nodeTag string) {
+	if nodeTag != "message" {
+		return
+	}
+	phase, ok := ctx.Value(sendMessagePhaseContextKey{}).(*sendMessagePhase)
+	if ok {
+		phase.messageFrameWriteSucceeded = true
+	}
+}
+
+func markMessageRetryAfterUnconfirmedWrite(ctx context.Context) {
+	phase, ok := ctx.Value(sendMessagePhaseContextKey{}).(*sendMessagePhase)
+	if ok && phase.messageFrameWriteSucceeded {
+		phase.messageRetryAfterUnconfirmedWrite = true
+	}
+}
+
+func wrapMessageSendError(err error, phase *sendMessagePhase) error {
+	if err == nil || phase == nil {
+		return err
+	}
+	if phase.messageTransmissionAttempted {
+		var deliveryErr sendMessageDeliveryStatus
+		if errors.As(err, &deliveryErr) {
+			return err
+		}
+		if errors.Is(err, ErrServerReturnedError) {
+			if phase.messageRetryAfterUnconfirmedWrite {
+				return &MessageDeliveryUnknownError{cause: err}
+			}
+			return err
+		}
+		if !phase.messageFrameWriteSucceeded && (errors.Is(err, waSocket.ErrFrameTooLarge) || errors.Is(err, waSocket.ErrSocketClosed)) {
+			return &MessageNotSentError{cause: err}
+		}
+		return &MessageDeliveryUnknownError{cause: err}
+	}
+	var deliveryErr sendMessageDeliveryStatus
+	if errors.As(err, &deliveryErr) {
+		return err
+	}
+	return &MessageNotSentError{cause: err}
+}
+
 // SendRequestExtra contains the optional parameters for SendMessage.
 //
 // By default, optional parameters don't have to be provided at all, e.g.
@@ -188,9 +255,25 @@ type SendRequestExtra struct {
 // field in incoming message events to figure out what it contains is also a good way to learn how to
 // send the same kind of message.
 func (cli *Client) SendMessage(ctx context.Context, to types.JID, message *waE2E.Message, extra ...SendRequestExtra) (resp SendResponse, err error) {
+	return cli.sendMessage(ctx, to, message, false, extra...)
+}
+
+func (cli *Client) SendMessageWithDeliveryStatus(ctx context.Context, to types.JID, message *waE2E.Message, extra ...SendRequestExtra) (resp SendResponse, err error) {
+	return cli.sendMessage(ctx, to, message, true, extra...)
+}
+
+func (cli *Client) sendMessage(ctx context.Context, to types.JID, message *waE2E.Message, classifyDelivery bool, extra ...SendRequestExtra) (resp SendResponse, err error) {
+	var phase *sendMessagePhase
+	if classifyDelivery {
+		phase = &sendMessagePhase{}
+		defer func() { err = wrapMessageSendError(err, phase) }()
+	}
 	if cli == nil {
 		err = ErrClientIsNil
 		return
+	}
+	if phase != nil {
+		ctx = context.WithValue(ctx, sendMessagePhaseContextKey{}, phase)
 	}
 	var req SendRequestExtra
 	if len(extra) > 1 {
@@ -393,6 +476,9 @@ func (cli *Client) SendMessage(ctx context.Context, to types.JID, message *waE2E
 	if !req.Peer {
 		err = cli.addRecentMessage(ctx, to, req.ID, message, nil)
 		if err != nil {
+			if classifyDelivery {
+				err = &MessageStoreError{cause: err}
+			}
 			return
 		}
 	}
@@ -452,6 +538,7 @@ func (cli *Client) SendMessage(ctx context.Context, to types.JID, message *waE2E
 	}
 	resp.DebugTimings.Resp = time.Since(start)
 	if isDisconnectNode(respNode) {
+		markMessageRetryAfterUnconfirmedWrite(ctx)
 		start = time.Now()
 		respNode, err = cli.retryFrame(ctx, "message send", req.ID, data, respNode, 0)
 		resp.DebugTimings.Retry = time.Since(start)

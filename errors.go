@@ -16,12 +16,15 @@ import (
 
 // Miscellaneous errors
 var (
-	ErrClientIsNil     = errors.New("client is nil")
-	ErrNoSession       = errors.New("can't encrypt message for device: no signal session established")
-	ErrIQTimedOut      = errors.New("info query timed out")
-	ErrNotConnected    = errors.New("websocket not connected")
-	ErrNotLoggedIn     = errors.New("the store doesn't contain a device JID")
-	ErrMessageTimedOut = errors.New("timed out waiting for message send response")
+	ErrClientIsNil            = errors.New("client is nil")
+	ErrNoSession              = errors.New("can't encrypt message for device: no signal session established")
+	ErrIQTimedOut             = errors.New("info query timed out")
+	ErrNotConnected           = errors.New("websocket not connected")
+	ErrNotLoggedIn            = errors.New("the store doesn't contain a device JID")
+	ErrMessageTimedOut        = errors.New("timed out waiting for message send response")
+	ErrMessageNotSent         = errors.New("message was not sent")
+	ErrMessageDeliveryUnknown = errors.New("message delivery outcome is unknown")
+	ErrMessageStoreFailed     = errors.New("failed to store outgoing message locally")
 
 	ErrAlreadyConnected = errors.New("websocket is already connected")
 
@@ -38,6 +41,103 @@ var (
 	ErrAppStateUpdate      = errors.New("server returned error updating app state")
 	ErrAppStateRateLimited = errors.New("app state fetch is rate limited by the server")
 )
+
+// MessageNotSentError marks a SendMessageWithDeliveryStatus failure that
+// happened before its message node was written to the WebSocket.
+type MessageNotSentError struct {
+	cause error
+}
+
+// Error preserves the original error text for callers that display errors.
+func (err *MessageNotSentError) Error() string {
+	if err == nil || err.cause == nil {
+		return ErrMessageNotSent.Error()
+	}
+	return err.cause.Error()
+}
+
+func (err *MessageNotSentError) Unwrap() error {
+	if err == nil {
+		return nil
+	}
+	return err.cause
+}
+
+func (err *MessageNotSentError) Is(target error) bool {
+	return target == ErrMessageNotSent
+}
+
+func (err *MessageNotSentError) SendMessageDeliveryStatus() string {
+	return "not_sent"
+}
+
+func (err *MessageNotSentError) SendMessageErrorCode() string {
+	return "send_failed"
+}
+
+// MessageDeliveryUnknownError marks a SendMessageWithDeliveryStatus failure
+// after writing the message node was attempted and delivery could not be confirmed.
+type MessageDeliveryUnknownError struct {
+	cause error
+}
+
+func (err *MessageDeliveryUnknownError) Error() string {
+	if err == nil || err.cause == nil {
+		return ErrMessageDeliveryUnknown.Error()
+	}
+	return err.cause.Error()
+}
+
+func (err *MessageDeliveryUnknownError) Unwrap() error {
+	if err == nil {
+		return nil
+	}
+	return err.cause
+}
+
+func (err *MessageDeliveryUnknownError) Is(target error) bool {
+	return target == ErrMessageDeliveryUnknown
+}
+
+func (err *MessageDeliveryUnknownError) SendMessageDeliveryStatus() string {
+	return "unknown"
+}
+
+func (err *MessageDeliveryUnknownError) SendMessageErrorCode() string {
+	return "message_delivery_unknown"
+}
+
+// MessageStoreError is returned by SendMessageWithDeliveryStatus when saving
+// local retry data fails before transmission.
+type MessageStoreError struct {
+	cause error
+}
+
+func (err *MessageStoreError) Error() string {
+	if err == nil || err.cause == nil {
+		return ErrMessageStoreFailed.Error()
+	}
+	return fmt.Sprintf("%s: %v", ErrMessageStoreFailed, err.cause)
+}
+
+func (err *MessageStoreError) Unwrap() error {
+	if err == nil {
+		return nil
+	}
+	return err.cause
+}
+
+func (err *MessageStoreError) Is(target error) bool {
+	return target == ErrMessageStoreFailed || target == ErrMessageNotSent
+}
+
+func (err *MessageStoreError) SendMessageDeliveryStatus() string {
+	return "not_sent"
+}
+
+func (err *MessageStoreError) SendMessageErrorCode() string {
+	return "message_store_failed"
+}
 
 // Errors that happen while confirming device pairing
 var (
