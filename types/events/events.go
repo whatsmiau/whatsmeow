@@ -377,12 +377,21 @@ func (evt *FBMessage) GetArmadillo() *waArmadilloApplication.Armadillo {
 	return nil
 }
 
-func UnwrapMessage(evt *waE2E.Message) *waE2E.Message {
-	return (&Message{RawMessage: evt}).UnwrapRaw().Message
+// UnwrapMessage returns the innermost message without modifying the input protobuf.
+func UnwrapMessage(rawMessage *waE2E.Message) *waE2E.Message {
+	return unwrapRawMessage(&Message{RawMessage: rawMessage})
 }
 
 // UnwrapRaw fills the Message, IsEphemeral and IsViewOnce fields based on the raw message in the RawMessage field.
 func (evt *Message) UnwrapRaw() *Message {
+	unwrapRawMessage(evt)
+	if evt.Message != nil && evt.RawMessage != nil && evt.Message.MessageContextInfo == nil && evt.RawMessage.MessageContextInfo != nil {
+		evt.Message.MessageContextInfo = evt.RawMessage.MessageContextInfo
+	}
+	return evt
+}
+
+func unwrapRawMessage(evt *Message) *waE2E.Message {
 	evt.Message = evt.RawMessage
 	if evt.Message.GetDeviceSentMessage().GetMessage() != nil {
 		evt.Info.DeviceSentMeta = &types.DeviceSentMeta{
@@ -438,10 +447,7 @@ func (evt *Message) UnwrapRaw() *Message {
 		evt.Message = evt.Message.GetEditedMessage().GetMessage()
 		evt.IsEdit = true
 	}
-	if evt.Message != nil && evt.RawMessage != nil && evt.Message.MessageContextInfo == nil && evt.RawMessage.MessageContextInfo != nil {
-		evt.Message.MessageContextInfo = evt.RawMessage.MessageContextInfo
-	}
-	return evt
+	return evt.Message
 }
 
 // Deprecated: use types.ReceiptType directly

@@ -1156,6 +1156,9 @@ func getButtonAttributes(msg *waE2E.Message) waBinary.Attrs {
 const RemoveReactionText = ""
 
 func getEditAttribute(msg *waE2E.Message) types.EditAttribute {
+	if events.UnwrapMessage(msg).GetSecretEncryptedMessage().GetSecretEncType() == waE2E.SecretEncryptedMessage_EVENT_EDIT {
+		return types.EditAttributeMessageEdit
+	}
 	switch {
 	case msg.GetGroupStatusMessageV2().GetMessage() != nil:
 		return getEditAttribute(msg.GroupStatusMessageV2.Message)
@@ -1267,8 +1270,9 @@ func (cli *Client) getMessageContent(
 			},
 		})
 	case "event":
+		effectiveMessage := events.UnwrapMessage(message)
 		eventType := "creation"
-		if message.GetSecretEncryptedMessage().GetSecretEncType() == waE2E.SecretEncryptedMessage_EVENT_EDIT {
+		if effectiveMessage.GetSecretEncryptedMessage().GetSecretEncType() == waE2E.SecretEncryptedMessage_EVENT_EDIT {
 			eventType = "edit"
 		}
 		content = append(content, waBinary.Node{
