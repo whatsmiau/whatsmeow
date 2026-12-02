@@ -15,11 +15,44 @@ import (
 )
 
 type RichResponse struct {
-	ResponseID string               `json:"response_id"`
-	Sections   []ViewModelContainer `json:"sections"`
-	// TODO the format of these has changed
-	//FooterSections  []ViewModelContainer `json:"footer_sections,omitempty"`
-	//EmbeddedScreens []json.RawMessage    `json:"embedded_screens,omitempty"`
+	ResponseID      string               `json:"response_id"`
+	Sections        []ViewModelContainer `json:"sections"`
+	FooterSections  []ViewModelContainer `json:"footer_sections,omitempty"`
+	EmbeddedScreens []json.RawMessage    `json:"embedded_screens,omitempty"`
+}
+
+// UnmarshalJSON keeps support for the legacy footer and embedded screen
+// formats while allowing responses that use their newer, incompatible shapes.
+func (rr *RichResponse) UnmarshalJSON(data []byte) error {
+	var payload struct {
+		ResponseID      string               `json:"response_id"`
+		Sections        []ViewModelContainer `json:"sections"`
+		FooterSections  json.RawMessage      `json:"footer_sections"`
+		EmbeddedScreens json.RawMessage      `json:"embedded_screens"`
+	}
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return err
+	}
+
+	*rr = RichResponse{
+		ResponseID: payload.ResponseID,
+		Sections:   payload.Sections,
+	}
+	// These fields changed shape in newer responses. Ignore values that cannot
+	// be represented by the public legacy fields, but keep decoding the response.
+	if len(payload.FooterSections) > 0 {
+		var footerSections []ViewModelContainer
+		if err := json.Unmarshal(payload.FooterSections, &footerSections); err == nil {
+			rr.FooterSections = footerSections
+		}
+	}
+	if len(payload.EmbeddedScreens) > 0 {
+		var embeddedScreens []json.RawMessage
+		if err := json.Unmarshal(payload.EmbeddedScreens, &embeddedScreens); err == nil {
+			rr.EmbeddedScreens = embeddedScreens
+		}
+	}
+	return nil
 }
 
 type ViewModelContainer struct {
