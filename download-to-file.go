@@ -104,25 +104,27 @@ func (cli *Client) DownloadMediaWithPathToFile(
 	for i, host := range mediaConn.Hosts {
 		// TODO omit hash for unencrypted media?
 		mediaURL := fmt.Sprintf("https://%s%s&hash=%s&mms-type=%s&__wa-mms=", host.Hostname, directPath, base64.URLEncoding.EncodeToString(encFileHash), mmsType)
-		err = cli.downloadAndDecryptToFile(ctx, mediaURL, mediaKey, mediaType, encFileHash, fileHash, file)
-		if err == nil ||
-			errors.Is(err, ErrInvalidMediaSHA256) ||
-			errors.Is(err, ErrInvalidMediaHMAC) ||
-			errors.Is(err, ErrMediaDownloadFailedWith403) ||
-			errors.Is(err, ErrMediaDownloadFailedWith404) ||
-			errors.Is(err, ErrMediaDownloadFailedWith410) ||
-			errors.Is(err, context.Canceled) {
-			return err
+		modified, downloadErr := cli.downloadAndDecryptToFile(ctx, mediaURL, mediaKey, mediaType, encFileHash, fileHash, file)
+		if downloadErr == nil ||
+			errors.Is(downloadErr, ErrInvalidMediaSHA256) ||
+			errors.Is(downloadErr, ErrInvalidMediaHMAC) ||
+			errors.Is(downloadErr, ErrMediaDownloadFailedWith403) ||
+			errors.Is(downloadErr, ErrMediaDownloadFailedWith404) ||
+			errors.Is(downloadErr, ErrMediaDownloadFailedWith410) ||
+			errors.Is(downloadErr, context.Canceled) {
+			return downloadErr
 		} else if i >= len(mediaConn.Hosts)-1 {
-			return fmt.Errorf("failed to download media from last host: %w", err)
+			return fmt.Errorf("failed to download media from last host: %w", downloadErr)
 		}
-		if _, err = file.Seek(0, io.SeekStart); err != nil {
-			return fmt.Errorf("failed to seek to start of file before trying next media host: %w", err)
+		if modified {
+			if _, resetErr := file.Seek(0, io.SeekStart); resetErr != nil {
+				return fmt.Errorf("failed to seek to start of file before trying next media host: %w", resetErr)
+			}
+			if resetErr := file.Truncate(0); resetErr != nil {
+				return fmt.Errorf("failed to truncate file before trying next media host: %w", resetErr)
+			}
 		}
-		if err = file.Truncate(0); err != nil {
-			return fmt.Errorf("failed to truncate file before trying next media host: %w", err)
-		}
-		cli.Log.Warnf("Failed to download media: %s, trying with next host...", err)
+		cli.Log.Warnf("Failed to download media: %s, trying with next host...", downloadErr)
 	}
 	return err
 }
@@ -134,48 +136,52 @@ func (cli *Client) downloadAndDecryptToFile(
 	appInfo MediaType,
 	fileEncSHA256, fileSHA256 []byte,
 	file File,
-) error {
+) (modified bool, err error) {
 	iv, cipherKey, macKey, _ := getMediaKeys(mediaKey, appInfo)
 	hasher := sha256.New()
-	if mac, err := cli.downloadPossiblyEncryptedMediaWithRetriesToFile(ctx, url, fileEncSHA256, file); err != nil {
-		return err
+	var mac []byte
+	mac, modified, err = cli.downloadPossiblyEncryptedMediaWithRetriesToFile(ctx, url, fileEncSHA256, file)
+	if err != nil {
+		return modified, err
 	} else if mediaKey == nil && fileEncSHA256 == nil && mac == nil {
 		// Unencrypted media, just check the hash and return
 		if fileSHA256 == nil {
-			return nil
+			return modified, nil
 		}
 		_, err = file.Seek(0, io.SeekStart)
 		if err != nil {
-			return fmt.Errorf("failed to seek to start of file: %w", err)
+			return modified, fmt.Errorf("failed to seek to start of file: %w", err)
 		} else if _, err = io.Copy(hasher, file); err != nil {
-			return fmt.Errorf("failed to hash file: %w", err)
+			return modified, fmt.Errorf("failed to hash file: %w", err)
 		} else if !hmac.Equal(fileSHA256, hasher.Sum(nil)) {
-			return ErrInvalidUnencryptedMediaSHA256
+			return modified, ErrInvalidUnencryptedMediaSHA256
 		}
-		return nil
+		return modified, nil
 	} else if err = validateMediaFile(file, iv, macKey, mac); err != nil {
-		return err
+		return modified, err
 	} else if _, err = file.Seek(0, io.SeekStart); err != nil {
-		return fmt.Errorf("failed to seek to start of file after validating mac: %w", err)
+		return modified, fmt.Errorf("failed to seek to start of file after validating mac: %w", err)
 	} else if err = cbcutil.DecryptFile(cipherKey, iv, file); err != nil {
-		return fmt.Errorf("failed to decrypt file: %w", err)
+		return modified, fmt.Errorf("failed to decrypt file: %w", err)
 	} else if _, err = file.Seek(0, io.SeekStart); err != nil {
-		return fmt.Errorf("failed to seek to start of file after decrypting: %w", err)
+		return modified, fmt.Errorf("failed to seek to start of file after decrypting: %w", err)
 	} else if _, err = io.Copy(hasher, file); err != nil {
-		return fmt.Errorf("failed to hash file: %w", err)
+		return modified, fmt.Errorf("failed to hash file: %w", err)
 	} else if !hmac.Equal(fileSHA256, hasher.Sum(nil)) {
-		return ErrInvalidMediaSHA256
+		return modified, ErrInvalidMediaSHA256
 	}
-	return nil
+	return modified, nil
 }
 
-func (cli *Client) downloadPossiblyEncryptedMediaWithRetriesToFile(ctx context.Context, url string, checksum []byte, file File) (mac []byte, err error) {
+func (cli *Client) downloadPossiblyEncryptedMediaWithRetriesToFile(ctx context.Context, url string, checksum []byte, file File) (mac []byte, modified bool, err error) {
 	for retryNum := range 5 {
+		var attemptModified bool
 		if checksum == nil {
-			_, _, err = cli.downloadMediaToFile(ctx, url, file)
+			_, _, attemptModified, err = cli.downloadMediaToFile(ctx, url, file)
 		} else {
-			mac, err = cli.downloadEncryptedMediaToFile(ctx, url, checksum, file)
+			mac, attemptModified, err = cli.downloadEncryptedMediaToFile(ctx, url, checksum, file)
 		}
+		modified = modified || attemptModified
 		if err == nil || !shouldRetryMediaDownload(err) {
 			return
 		}
@@ -184,59 +190,69 @@ func (cli *Client) downloadPossiblyEncryptedMediaWithRetriesToFile(ctx context.C
 			retryDuration = retryafter.Parse(httpErr.Response.Header.Get("Retry-After"), retryDuration)
 		}
 		cli.Log.Warnf("Failed to download media due to network error: %v, retrying in %s...", err, retryDuration)
-		_, err = file.Seek(0, io.SeekStart)
-		if err != nil {
-			return nil, fmt.Errorf("failed to seek to start of file to retry download: %w", err)
+		if _, seekErr := file.Seek(0, io.SeekStart); seekErr != nil {
+			return nil, modified, fmt.Errorf("failed to seek to start of file to retry download: %w", seekErr)
+		}
+		if attemptModified {
+			if resetErr := file.Truncate(0); resetErr != nil {
+				return nil, modified, fmt.Errorf("failed to truncate file before retrying download: %w", resetErr)
+			}
 		}
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, modified, ctx.Err()
 		case <-time.After(retryDuration):
 		}
 	}
 	return
 }
 
-func (cli *Client) downloadMediaToFile(ctx context.Context, url string, file io.Writer) (int64, []byte, error) {
+func (cli *Client) downloadMediaToFile(ctx context.Context, url string, file io.Writer) (int64, []byte, bool, error) {
 	resp, err := cli.doMediaDownloadRequest(ctx, url)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, false, err
 	}
 	defer resp.Body.Close()
+	modified := false
 	osFile, ok := file.(*os.File)
 	if ok && resp.ContentLength > 0 {
+		before, beforeErr := osFile.Stat()
 		err = fallocate.Fallocate(osFile, int(resp.ContentLength))
+		after, afterErr := osFile.Stat()
+		// Fallocate can extend the destination even if the subsequent copy
+		// fails before writing any media bytes.
+		modified = beforeErr != nil || afterErr != nil || before.Size() != after.Size()
 		if err != nil {
-			return 0, nil, fmt.Errorf("failed to preallocate file: %w", err)
+			return 0, nil, modified, fmt.Errorf("failed to preallocate file: %w", err)
 		}
 	}
 	hasher := sha256.New()
 	n, err := io.Copy(file, io.TeeReader(resp.Body, hasher))
-	return n, hasher.Sum(nil), err
+	return n, hasher.Sum(nil), modified || n > 0, err
 }
 
-func (cli *Client) downloadEncryptedMediaToFile(ctx context.Context, url string, checksum []byte, file File) ([]byte, error) {
+func (cli *Client) downloadEncryptedMediaToFile(ctx context.Context, url string, checksum []byte, file File) ([]byte, bool, error) {
 	if len(checksum) != 32 {
-		return nil, fmt.Errorf("invalid checksum length: expected 32, got %d", len(checksum))
+		return nil, false, fmt.Errorf("invalid checksum length: expected 32, got %d", len(checksum))
 	}
-	size, hash, err := cli.downloadMediaToFile(ctx, url, file)
+	size, hash, modified, err := cli.downloadMediaToFile(ctx, url, file)
 	if err != nil {
-		return nil, err
+		return nil, modified, err
 	} else if size <= mediaHMACLength {
-		return nil, ErrTooShortFile
+		return nil, modified, ErrTooShortFile
 	} else if checksum != nil && !hmac.Equal(checksum, hash) {
-		return nil, ErrInvalidMediaEncSHA256
+		return nil, modified, ErrInvalidMediaEncSHA256
 	}
 	mac := make([]byte, mediaHMACLength)
 	_, err = file.ReadAt(mac, size-mediaHMACLength)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read MAC from file: %w", err)
+		return nil, modified, fmt.Errorf("failed to read MAC from file: %w", err)
 	}
 	err = file.Truncate(size - mediaHMACLength)
 	if err != nil {
-		return nil, fmt.Errorf("failed to truncate file to remove MAC: %w", err)
+		return nil, modified, fmt.Errorf("failed to truncate file to remove MAC: %w", err)
 	}
-	return mac, nil
+	return mac, modified, nil
 }
 
 func validateMediaFile(file io.ReadSeeker, iv, macKey, mac []byte) error {

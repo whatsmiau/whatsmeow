@@ -41,7 +41,7 @@ func (rr *RichResponse) UnmarshalJSON(data []byte) error {
 		}
 	}
 	if payload.Sections != nil {
-		var sections []ViewModelContainer
+		sections := append([]ViewModelContainer(nil), updated.Sections...)
 		if err := json.Unmarshal(payload.Sections, &sections); err != nil {
 			return err
 		}
@@ -51,7 +51,7 @@ func (rr *RichResponse) UnmarshalJSON(data []byte) error {
 	// be represented by the public legacy fields, but keep decoding the response
 	// and preserve the existing value.
 	if len(payload.FooterSections) > 0 {
-		var footerSections []ViewModelContainer
+		footerSections := append([]ViewModelContainer(nil), updated.FooterSections...)
 		if err := json.Unmarshal(payload.FooterSections, &footerSections); err == nil {
 			updated.FooterSections = footerSections
 		}

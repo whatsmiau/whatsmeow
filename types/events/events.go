@@ -393,59 +393,57 @@ func (evt *Message) UnwrapRaw() *Message {
 
 func unwrapRawMessage(evt *Message) *waE2E.Message {
 	evt.Message = evt.RawMessage
-	if evt.Message.GetDeviceSentMessage().GetMessage() != nil {
-		evt.Info.DeviceSentMeta = &types.DeviceSentMeta{
-			DestinationJID: evt.Message.GetDeviceSentMessage().GetDestinationJID(),
-			Phash:          evt.Message.GetDeviceSentMessage().GetPhash(),
+	for evt.Message != nil {
+		current := evt.Message
+		switch {
+		case evt.Message.GetDeviceSentMessage().GetMessage() != nil:
+			evt.Info.DeviceSentMeta = &types.DeviceSentMeta{
+				DestinationJID: evt.Message.GetDeviceSentMessage().GetDestinationJID(),
+				Phash:          evt.Message.GetDeviceSentMessage().GetPhash(),
+			}
+			evt.Message = evt.Message.GetDeviceSentMessage().GetMessage()
+		case evt.Message.GetBotInvokeMessage().GetMessage() != nil:
+			evt.Message = evt.Message.GetBotInvokeMessage().GetMessage()
+			evt.IsBotInvoke = true
+		case evt.Message.GetEphemeralMessage().GetMessage() != nil:
+			evt.Message = evt.Message.GetEphemeralMessage().GetMessage()
+			evt.IsEphemeral = true
+		case evt.Message.GetViewOnceMessage().GetMessage() != nil:
+			evt.Message = evt.Message.GetViewOnceMessage().GetMessage()
+			evt.IsViewOnce = true
+		case evt.Message.GetViewOnceMessageV2().GetMessage() != nil:
+			evt.Message = evt.Message.GetViewOnceMessageV2().GetMessage()
+			evt.IsViewOnce = true
+			evt.IsViewOnceV2 = true
+		case evt.Message.GetViewOnceMessageV2Extension().GetMessage() != nil:
+			evt.Message = evt.Message.GetViewOnceMessageV2Extension().GetMessage()
+			evt.IsViewOnce = true
+			evt.IsViewOnceV2 = true
+			evt.IsViewOnceV2Extension = true
+		case evt.Message.GetSpoilerMessage().GetMessage() != nil:
+			evt.Message = evt.Message.GetSpoilerMessage().GetMessage()
+			evt.IsSpoiler = true
+		case evt.Message.GetGroupMentionedMessage().GetMessage() != nil:
+			evt.Message = evt.Message.GetGroupMentionedMessage().GetMessage()
+			evt.IsGroupMentioned = true
+		case evt.Message.GetAudioStickerMessage().GetMessage() != nil:
+			evt.Message = evt.Message.GetAudioStickerMessage().GetMessage()
+			evt.IsAudioSticker = true
+		case evt.Message.GetLottieStickerMessage().GetMessage() != nil:
+			evt.Message = evt.Message.GetLottieStickerMessage().GetMessage()
+			evt.IsLottieSticker = true
+		case evt.Message.GetDocumentWithCaptionMessage().GetMessage() != nil:
+			evt.Message = evt.Message.GetDocumentWithCaptionMessage().GetMessage()
+			evt.IsDocumentWithCaption = true
+		case evt.Message.GetEditedMessage().GetMessage() != nil:
+			evt.Message = evt.Message.GetEditedMessage().GetMessage()
+			evt.IsEdit = true
+		default:
+			return evt.Message
 		}
-		evt.Message = evt.Message.GetDeviceSentMessage().GetMessage()
-	}
-	if evt.Message.GetBotInvokeMessage().GetMessage() != nil {
-		evt.Message = evt.Message.GetBotInvokeMessage().GetMessage()
-		evt.IsBotInvoke = true
-	}
-	if evt.Message.GetEphemeralMessage().GetMessage() != nil {
-		evt.Message = evt.Message.GetEphemeralMessage().GetMessage()
-		evt.IsEphemeral = true
-	}
-	if evt.Message.GetViewOnceMessage().GetMessage() != nil {
-		evt.Message = evt.Message.GetViewOnceMessage().GetMessage()
-		evt.IsViewOnce = true
-	}
-	if evt.Message.GetViewOnceMessageV2().GetMessage() != nil {
-		evt.Message = evt.Message.GetViewOnceMessageV2().GetMessage()
-		evt.IsViewOnce = true
-		evt.IsViewOnceV2 = true
-	}
-	if evt.Message.GetViewOnceMessageV2Extension().GetMessage() != nil {
-		evt.Message = evt.Message.GetViewOnceMessageV2Extension().GetMessage()
-		evt.IsViewOnce = true
-		evt.IsViewOnceV2 = true
-		evt.IsViewOnceV2Extension = true
-	}
-	if evt.Message.GetSpoilerMessage().GetMessage() != nil {
-		evt.Message = evt.Message.GetSpoilerMessage().GetMessage()
-		evt.IsSpoiler = true
-	}
-	if evt.Message.GetGroupMentionedMessage().GetMessage() != nil {
-		evt.Message = evt.Message.GetGroupMentionedMessage().GetMessage()
-		evt.IsGroupMentioned = true
-	}
-	if evt.Message.GetAudioStickerMessage().GetMessage() != nil {
-		evt.Message = evt.Message.GetAudioStickerMessage().GetMessage()
-		evt.IsAudioSticker = true
-	}
-	if evt.Message.GetLottieStickerMessage().GetMessage() != nil {
-		evt.Message = evt.Message.GetLottieStickerMessage().GetMessage()
-		evt.IsLottieSticker = true
-	}
-	if evt.Message.GetDocumentWithCaptionMessage().GetMessage() != nil {
-		evt.Message = evt.Message.GetDocumentWithCaptionMessage().GetMessage()
-		evt.IsDocumentWithCaption = true
-	}
-	if evt.Message.GetEditedMessage().GetMessage() != nil {
-		evt.Message = evt.Message.GetEditedMessage().GetMessage()
-		evt.IsEdit = true
+		if evt.Message == current {
+			return evt.Message
+		}
 	}
 	return evt.Message
 }
