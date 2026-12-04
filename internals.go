@@ -240,19 +240,23 @@ func (int *DangerousInternalClient) DownloadEncryptedMedia(ctx context.Context, 
 }
 
 func (int *DangerousInternalClient) DownloadAndDecryptToFile(ctx context.Context, url string, mediaKey []byte, appInfo MediaType, fileEncSHA256, fileSHA256 []byte, file File) error {
-	return int.c.downloadAndDecryptToFile(ctx, url, mediaKey, appInfo, fileEncSHA256, fileSHA256, file)
+	_, err := int.c.downloadAndDecryptToFile(ctx, url, mediaKey, appInfo, fileEncSHA256, fileSHA256, file)
+	return err
 }
 
 func (int *DangerousInternalClient) DownloadPossiblyEncryptedMediaWithRetriesToFile(ctx context.Context, url string, checksum []byte, file File) (mac []byte, err error) {
-	return int.c.downloadPossiblyEncryptedMediaWithRetriesToFile(ctx, url, checksum, file)
+	mac, _, err = int.c.downloadPossiblyEncryptedMediaWithRetriesToFile(ctx, url, checksum, file)
+	return
 }
 
 func (int *DangerousInternalClient) DownloadMediaToFile(ctx context.Context, url string, file io.Writer) (int64, []byte, error) {
-	return int.c.downloadMediaToFile(ctx, url, file)
+	size, hash, _, err := int.c.downloadMediaToFile(ctx, url, file)
+	return size, hash, err
 }
 
 func (int *DangerousInternalClient) DownloadEncryptedMediaToFile(ctx context.Context, url string, checksum []byte, file File) ([]byte, error) {
-	return int.c.downloadEncryptedMediaToFile(ctx, url, checksum, file)
+	mac, _, err := int.c.downloadEncryptedMediaToFile(ctx, url, checksum, file)
+	return mac, err
 }
 
 func (int *DangerousInternalClient) SendGroupIQ(ctx context.Context, iqType infoQueryType, jid types.JID, content waBinary.Node) (*waBinary.Node, error) {
