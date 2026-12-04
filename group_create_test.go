@@ -35,7 +35,7 @@ func TestAppendCreateGroupSettingsCommunityUsesParentPayload(t *testing.T) {
 
 	for _, node := range nodes {
 		switch node.Tag {
-		case "member_add_mode", "ephemeral", "membership_approval_mode":
+		case "member_add_mode", "member_share_group_history_mode", "ephemeral", "membership_approval_mode":
 			t.Fatalf("ordinary group setting %q must not be sent when creating a community parent", node.Tag)
 		}
 	}
@@ -52,7 +52,7 @@ func TestAppendCreateGroupSettingsCommunityWithoutDescription(t *testing.T) {
 
 func TestAppendCreateGroupSettingsOrdinaryGroupKeepsDefaults(t *testing.T) {
 	nodes := appendCreateGroupSettings(nil, ReqCreateGroup{})
-	wantTags := []string{"member_add_mode", "ephemeral", "membership_approval_mode"}
+	wantTags := []string{"member_add_mode", "member_share_group_history_mode", "ephemeral", "membership_approval_mode"}
 	if len(nodes) != len(wantTags) {
 		t.Fatalf("unexpected ordinary group create payload: %#v", nodes)
 	}
