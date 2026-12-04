@@ -159,7 +159,8 @@ type ReqCreateGroup struct {
 	types.GroupAnnounce
 	types.GroupLocked
 	types.GroupMembershipApprovalMode
-	MemberAddMode types.GroupMemberAddMode
+	MemberAddMode               types.GroupMemberAddMode
+	MemberShareGroupHistoryMode types.GroupMemberShareGroupHistoryMode
 	// Set IsParent to true to create a community instead of a normal group.
 	// When creating a community, the linked announcement group will be created automatically by the server.
 	types.GroupParent
@@ -182,10 +183,12 @@ func appendCreateGroupSettings(nodes []waBinary.Node, req ReqCreateGroup) []waBi
 			},
 		})
 	} else {
-		// TODO member_share_group_history_mode
 		nodes = append(nodes, waBinary.Node{
 			Tag:     "member_add_mode",
 			Content: string(cmp.Or(req.MemberAddMode, types.GroupMemberAddModeAllMember)),
+		}, waBinary.Node{
+			Tag:     "member_share_group_history_mode",
+			Content: string(cmp.Or(req.MemberShareGroupHistoryMode, types.GroupMemberShareGroupHistoryModeAllMember)),
 		})
 		if !req.LinkedParentJID.IsEmpty() {
 			nodes = append(nodes, waBinary.Node{
@@ -234,7 +237,7 @@ func appendCreateGroupSettings(nodes []waBinary.Node, req ReqCreateGroup) []waBi
 //
 // See ReqCreateGroup for parameters.
 func (cli *Client) CreateGroup(ctx context.Context, req ReqCreateGroup) (*types.GroupInfo, error) {
-	participantNodes := make([]waBinary.Node, len(req.Participants), len(req.Participants)+6)
+	participantNodes := make([]waBinary.Node, len(req.Participants), len(req.Participants)+7)
 	for i, participant := range req.Participants {
 		participant = participant.ToNonAD()
 		var participantPN types.JID
