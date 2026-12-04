@@ -1260,7 +1260,7 @@ func (cli *Client) getMessageContent(
 	switch msgAttrs["type"] {
 	case "poll":
 		pollType := "creation"
-		if message.PollUpdateMessage != nil {
+		if events.UnwrapMessage(message).GetPollUpdateMessage() != nil {
 			pollType = "vote"
 		}
 		content = append(content, waBinary.Node{
