@@ -1126,22 +1126,44 @@ func getMediaTypeFromMessage(msg *waE2E.Message) string {
 	}
 }
 
-// unwrapButtonContainer looks only inside view once and ephemeral wrappers, not
-// everything events.UnwrapMessage opens. Callers that wrap a list or buttons
-// message in DocumentWithCaptionMessage send their own biz node, and a second
-// one generated here would change what reaches WhatsApp.
+// unwrapButtonContainer opens the same wrappers as events.UnwrapMessage except
+// DocumentWithCaptionMessage. Callers that wrap a list or buttons message in it
+// send their own biz node, and a second one generated here would change what
+// reaches WhatsApp. DeviceSentMessage must stay open: retries to our own devices
+// wrap the stored message in it and rebuild the node without the caller's nodes.
 func unwrapButtonContainer(msg *waE2E.Message) *waE2E.Message {
 	for {
+		var inner *waE2E.Message
 		switch {
-		case msg.GetViewOnceMessage().GetMessage() != nil:
-			msg = msg.GetViewOnceMessage().GetMessage()
-		case msg.GetViewOnceMessageV2().GetMessage() != nil:
-			msg = msg.GetViewOnceMessageV2().GetMessage()
+		case msg.GetDeviceSentMessage().GetMessage() != nil:
+			inner = msg.GetDeviceSentMessage().GetMessage()
+		case msg.GetBotInvokeMessage().GetMessage() != nil:
+			inner = msg.GetBotInvokeMessage().GetMessage()
 		case msg.GetEphemeralMessage().GetMessage() != nil:
-			msg = msg.GetEphemeralMessage().GetMessage()
+			inner = msg.GetEphemeralMessage().GetMessage()
+		case msg.GetViewOnceMessage().GetMessage() != nil:
+			inner = msg.GetViewOnceMessage().GetMessage()
+		case msg.GetViewOnceMessageV2().GetMessage() != nil:
+			inner = msg.GetViewOnceMessageV2().GetMessage()
+		case msg.GetViewOnceMessageV2Extension().GetMessage() != nil:
+			inner = msg.GetViewOnceMessageV2Extension().GetMessage()
+		case msg.GetSpoilerMessage().GetMessage() != nil:
+			inner = msg.GetSpoilerMessage().GetMessage()
+		case msg.GetGroupMentionedMessage().GetMessage() != nil:
+			inner = msg.GetGroupMentionedMessage().GetMessage()
+		case msg.GetAudioStickerMessage().GetMessage() != nil:
+			inner = msg.GetAudioStickerMessage().GetMessage()
+		case msg.GetLottieStickerMessage().GetMessage() != nil:
+			inner = msg.GetLottieStickerMessage().GetMessage()
+		case msg.GetEditedMessage().GetMessage() != nil:
+			inner = msg.GetEditedMessage().GetMessage()
 		default:
 			return msg
 		}
+		if inner == msg {
+			return msg
+		}
+		msg = inner
 	}
 }
 
