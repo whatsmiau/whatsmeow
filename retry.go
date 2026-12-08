@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
-	"slices"
 	"time"
 
 	"go.mau.fi/libsignal/signalerror"
@@ -609,7 +608,7 @@ func (cli *Client) sendRetryReceipt(ctx context.Context, node *waBinary.Node, in
 func (cli *Client) getRetryMessageContent(encrypted waBinary.Node, msg *RecentMessage, attrs waBinary.Attrs, includeDeviceIdentity bool) []waBinary.Node {
 	var extraParams nodeExtraParams
 	if len(msg.bizNodes) > 0 {
-		biz := slices.Clone(msg.bizNodes)
+		biz := cloneNodes(msg.bizNodes)
 		extraParams.additionalNodes = &biz
 	}
 	return cli.getMessageContent(encrypted, msg.wa, attrs, includeDeviceIdentity, extraParams)

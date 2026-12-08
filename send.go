@@ -7,6 +7,7 @@
 package whatsmeow
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -1255,8 +1256,9 @@ func hasBizNode(nodes []waBinary.Node) bool {
 	return false
 }
 
-// callerBizNodes returns a copy of the biz nodes in the caller's additional
-// nodes, so retries can send the same biz metadata as the original message.
+// callerBizNodes returns a deep copy of the biz nodes in the caller's additional
+// nodes, so retries can send the same biz metadata as the original message even
+// if the caller reuses and changes its nodes after sending.
 func callerBizNodes(additional *[]waBinary.Node) []waBinary.Node {
 	if additional == nil {
 		return nil
@@ -1264,10 +1266,43 @@ func callerBizNodes(additional *[]waBinary.Node) []waBinary.Node {
 	var biz []waBinary.Node
 	for _, node := range *additional {
 		if node.Tag == "biz" {
-			biz = append(biz, node)
+			biz = append(biz, cloneNode(node))
 		}
 	}
 	return biz
+}
+
+func cloneNodes(nodes []waBinary.Node) []waBinary.Node {
+	if nodes == nil {
+		return nil
+	}
+	cloned := make([]waBinary.Node, len(nodes))
+	for i, node := range nodes {
+		cloned[i] = cloneNode(node)
+	}
+	return cloned
+}
+
+// cloneNode copies a node with its attributes, children and byte content, so the
+// copy shares no mutable state with the original.
+func cloneNode(node waBinary.Node) waBinary.Node {
+	if node.Attrs != nil {
+		attrs := make(waBinary.Attrs, len(node.Attrs))
+		for key, value := range node.Attrs {
+			if b, ok := value.([]byte); ok {
+				value = bytes.Clone(b)
+			}
+			attrs[key] = value
+		}
+		node.Attrs = attrs
+	}
+	switch content := node.Content.(type) {
+	case []waBinary.Node:
+		node.Content = cloneNodes(content)
+	case []byte:
+		node.Content = bytes.Clone(content)
+	}
+	return node
 }
 
 func (cli *Client) getMessageContent(

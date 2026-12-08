@@ -155,6 +155,47 @@ func TestCallerBizNodes(t *testing.T) {
 	assertBizNodes(t, got, productListBiz)
 }
 
+func nativeFlowBizCopy() waBinary.Node {
+	return waBinary.Node{Tag: "biz", Attrs: waBinary.Attrs{"raw": []byte("ab")}, Content: []waBinary.Node{{
+		Tag:     "interactive",
+		Attrs:   waBinary.Attrs{"type": "native_flow", "v": "1"},
+		Content: []waBinary.Node{{Tag: "native_flow", Attrs: waBinary.Attrs{"v": "9", "name": "mixed"}, Content: []byte("xy")}},
+	}}}
+}
+
+// The caller may reuse its nodes for another send and change nested data;
+// the copy kept for retries must not change with them.
+func TestCallerBizNodesDeepCopy(t *testing.T) {
+	ctx := context.Background()
+	chat := types.NewJID("5511999999999", types.DefaultUserServer)
+	cli := newRetryTestClient()
+	additional := []waBinary.Node{nativeFlowBizCopy()}
+	if err := cli.addRecentMessageWithBiz(ctx, chat, "MSGID", docWithCaption(testButtons()), nil, callerBizNodes(&additional)); err != nil {
+		t.Fatal(err)
+	}
+
+	caller := additional[0]
+	caller.Attrs["raw"].([]byte)[0] = 'Z'
+	caller.Attrs["extra"] = "added"
+	interactive := caller.Content.([]waBinary.Node)[0]
+	interactive.Attrs["type"] = "changed"
+	nativeFlow := &interactive.Content.([]waBinary.Node)[0]
+	nativeFlow.Attrs["name"] = "changed"
+	nativeFlow.Content.([]byte)[0] = 'Z'
+	interactive.Content.([]waBinary.Node)[0] = waBinary.Node{Tag: "replaced"}
+
+	rm := cli.getRecentMessage(chat, "MSGID")
+	content := cli.getRetryMessageContent(waBinary.Node{Tag: "enc"}, &rm, waBinary.Attrs{}, false)
+	assertBizNodes(t, bizNodes(content), nativeFlowBizCopy())
+
+	// Changing what one retry sent must not change the next retry either.
+	sent := bizNodes(content)[0]
+	sent.Attrs["raw"].([]byte)[0] = 'Z'
+	sent.Content.([]waBinary.Node)[0].Attrs["type"] = "changed"
+	content = cli.getRetryMessageContent(waBinary.Node{Tag: "enc"}, &rm, waBinary.Attrs{}, false)
+	assertBizNodes(t, bizNodes(content), nativeFlowBizCopy())
+}
+
 func newRetryTestClient() *Client {
 	return &Client{Log: waLog.Noop, recentMessagesMap: make(map[recentMessageKey]RecentMessage, recentMessagesSize)}
 }
