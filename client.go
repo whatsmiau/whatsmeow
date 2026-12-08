@@ -234,6 +234,7 @@ type groupMetaCache struct {
 	CommunityAnnouncementGroup bool
 	CommunityParent            bool
 	ReadOnly                   bool
+	DisappearingTimer          uint32
 	Members                    []types.JID
 	Admins                     []types.JID
 }

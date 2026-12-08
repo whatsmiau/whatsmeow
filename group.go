@@ -857,6 +857,7 @@ func (cli *Client) cacheGroupInfo(groupInfo *types.GroupInfo, lock bool) ([]stor
 		ReadOnly:                   groupInfo.IsAnnounce,
 		CommunityAnnouncementGroup: groupInfo.IsAnnounce && groupInfo.IsDefaultSubGroup,
 		CommunityParent:            groupInfo.IsParent,
+		DisappearingTimer:          groupInfo.DisappearingTimer,
 		Members:                    participants,
 		Admins:                     admins,
 	}
@@ -1218,7 +1219,7 @@ func (cli *Client) parseGroupChange(node *waBinary.Node) (*events.GroupInfo, []s
 
 func (cli *Client) updateGroupParticipantCache(evt *events.GroupInfo) {
 	// TODO can the addressing mode change here?
-	if len(evt.Join) == 0 && len(evt.Leave) == 0 && len(evt.Promote) == 0 && len(evt.Demote) == 0 && evt.Announce == nil {
+	if len(evt.Join) == 0 && len(evt.Leave) == 0 && len(evt.Promote) == 0 && len(evt.Demote) == 0 && evt.Announce == nil && evt.Ephemeral == nil {
 		return
 	}
 	cli.groupCacheLock.Lock()
@@ -1244,6 +1245,12 @@ func (cli *Client) updateGroupParticipantCache(evt *events.GroupInfo) {
 	}
 	if evt.Announce != nil {
 		cached.ReadOnly = evt.Announce.IsAnnounce
+	}
+	if evt.Ephemeral != nil {
+		cached.DisappearingTimer = 0
+		if evt.Ephemeral.IsEphemeral {
+			cached.DisappearingTimer = evt.Ephemeral.DisappearingTimer
+		}
 	}
 	for _, jid := range evt.Join {
 		modifyMembers()
