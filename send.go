@@ -1126,8 +1126,27 @@ func getMediaTypeFromMessage(msg *waE2E.Message) string {
 	}
 }
 
+// unwrapButtonContainer looks only inside view once and ephemeral wrappers, not
+// everything events.UnwrapMessage opens. Callers that wrap a list or buttons
+// message in DocumentWithCaptionMessage send their own biz node, and a second
+// one generated here would change what reaches WhatsApp.
+func unwrapButtonContainer(msg *waE2E.Message) *waE2E.Message {
+	for {
+		switch {
+		case msg.GetViewOnceMessage().GetMessage() != nil:
+			msg = msg.GetViewOnceMessage().GetMessage()
+		case msg.GetViewOnceMessageV2().GetMessage() != nil:
+			msg = msg.GetViewOnceMessageV2().GetMessage()
+		case msg.GetEphemeralMessage().GetMessage() != nil:
+			msg = msg.GetEphemeralMessage().GetMessage()
+		default:
+			return msg
+		}
+	}
+}
+
 func getButtonTypeFromMessage(msg *waE2E.Message) string {
-	msg = events.UnwrapMessage(msg)
+	msg = unwrapButtonContainer(msg)
 	switch {
 	case msg.ButtonsMessage != nil:
 		return "buttons"
@@ -1139,7 +1158,7 @@ func getButtonTypeFromMessage(msg *waE2E.Message) string {
 }
 
 func getButtonAttributes(msg *waE2E.Message) waBinary.Attrs {
-	msg = events.UnwrapMessage(msg)
+	msg = unwrapButtonContainer(msg)
 	switch {
 	case msg.TemplateMessage != nil:
 		return waBinary.Attrs{}
