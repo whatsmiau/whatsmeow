@@ -7,6 +7,7 @@
 package whatsmeow
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -474,7 +475,7 @@ func (cli *Client) sendMessage(ctx context.Context, to types.JID, message *waE2E
 
 	// Peer message retries aren't implemented yet
 	if !req.Peer {
-		err = cli.addRecentMessage(ctx, to, req.ID, message, nil)
+		err = cli.addRecentMessageWithBiz(ctx, to, req.ID, message, nil, callerBizNodes(req.AdditionalNodes))
 		if err != nil {
 			if classifyDelivery {
 				err = &MessageStoreError{cause: err}
@@ -1246,6 +1247,64 @@ func (cli *Client) preparePeerMessageNode(
 	}, nil
 }
 
+func hasBizNode(nodes []waBinary.Node) bool {
+	for _, node := range nodes {
+		if node.Tag == "biz" {
+			return true
+		}
+	}
+	return false
+}
+
+// callerBizNodes returns a deep copy of the biz nodes in the caller's additional
+// nodes, so retries can send the same biz metadata as the original message even
+// if the caller reuses and changes its nodes after sending.
+func callerBizNodes(additional *[]waBinary.Node) []waBinary.Node {
+	if additional == nil {
+		return nil
+	}
+	var biz []waBinary.Node
+	for _, node := range *additional {
+		if node.Tag == "biz" {
+			biz = append(biz, cloneNode(node))
+		}
+	}
+	return biz
+}
+
+func cloneNodes(nodes []waBinary.Node) []waBinary.Node {
+	if nodes == nil {
+		return nil
+	}
+	cloned := make([]waBinary.Node, len(nodes))
+	for i, node := range nodes {
+		cloned[i] = cloneNode(node)
+	}
+	return cloned
+}
+
+// cloneNode copies a node with its attributes, children and byte content, so the
+// copy shares no mutable state with the original.
+func cloneNode(node waBinary.Node) waBinary.Node {
+	if node.Attrs != nil {
+		attrs := make(waBinary.Attrs, len(node.Attrs))
+		for key, value := range node.Attrs {
+			if b, ok := value.([]byte); ok {
+				value = bytes.Clone(b)
+			}
+			attrs[key] = value
+		}
+		node.Attrs = attrs
+	}
+	switch content := node.Content.(type) {
+	case []waBinary.Node:
+		node.Content = cloneNodes(content)
+	case []byte:
+		node.Content = bytes.Clone(content)
+	}
+	return node
+}
+
 func (cli *Client) getMessageContent(
 	baseNode waBinary.Node,
 	message *waE2E.Message,
@@ -1298,7 +1357,10 @@ func (cli *Client) getMessageContent(
 		content = withGroupStatusMeta(content)
 	}
 
-	if buttonType := getButtonTypeFromMessage(message); buttonType != "" {
+	// Callers that send their own biz node (e.g. a list wrapped in
+	// DocumentWithCaptionMessage with type=product_list) know what WhatsApp
+	// expects; a second generated node would change what reaches the recipient.
+	if buttonType := getButtonTypeFromMessage(message); buttonType != "" && !hasBizNode(content) {
 		content = append(content, waBinary.Node{
 			Tag: "biz",
 			Content: []waBinary.Node{{

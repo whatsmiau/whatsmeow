@@ -45,6 +45,10 @@ type recentMessageKey struct {
 type RecentMessage struct {
 	wa *waE2E.Message
 	fb *waMsgApplication.MessageApplication
+	// bizNodes are the biz nodes the caller sent with the original message.
+	// Only kept in the in-memory cache: messages loaded from the retry store or
+	// GetMessageForRetry fall back to the generated biz node.
+	bizNodes []waBinary.Node
 }
 
 var (
@@ -94,6 +98,10 @@ func (rm RecentMessage) IsEmpty() bool {
 }
 
 func (cli *Client) addRecentMessage(ctx context.Context, to types.JID, id types.MessageID, wa *waE2E.Message, fb *waMsgApplication.MessageApplication) error {
+	return cli.addRecentMessageWithBiz(ctx, to, id, wa, fb, nil)
+}
+
+func (cli *Client) addRecentMessageWithBiz(ctx context.Context, to types.JID, id types.MessageID, wa *waE2E.Message, fb *waMsgApplication.MessageApplication, bizNodes []waBinary.Node) error {
 	if cli.UseRetryMessageStore {
 		var buf []byte
 		var format string
@@ -126,7 +134,7 @@ func (cli *Client) addRecentMessage(ctx context.Context, to types.JID, id types.
 	if cli.recentMessagesList[cli.recentMessagesPtr].ID != "" {
 		delete(cli.recentMessagesMap, cli.recentMessagesList[cli.recentMessagesPtr])
 	}
-	cli.recentMessagesMap[key] = RecentMessage{wa: wa, fb: fb}
+	cli.recentMessagesMap[key] = RecentMessage{wa: wa, fb: fb, bizNodes: bizNodes}
 	cli.recentMessagesList[cli.recentMessagesPtr] = key
 	cli.recentMessagesPtr++
 	if cli.recentMessagesPtr >= len(cli.recentMessagesList) {
@@ -429,9 +437,7 @@ func (cli *Client) handleRetryReceipt(ctx context.Context, receipt *events.Recei
 	}
 	var content []waBinary.Node
 	if msg.wa != nil {
-		content = cli.getMessageContent(
-			*encrypted, msg.wa, attrs, includeDeviceIdentity, nodeExtraParams{},
-		)
+		content = cli.getRetryMessageContent(*encrypted, msg, attrs, includeDeviceIdentity)
 	} else {
 		content = []waBinary.Node{
 			*encrypted,
@@ -595,4 +601,15 @@ func (cli *Client) sendRetryReceipt(ctx context.Context, node *waBinary.Node, in
 	if err != nil {
 		cli.Log.Errorf("Failed to send retry receipt for %s: %v", id, err)
 	}
+}
+
+// getRetryMessageContent rebuilds the content of a retried WA message, replaying
+// the caller's biz nodes from the original send so the retry matches it.
+func (cli *Client) getRetryMessageContent(encrypted waBinary.Node, msg *RecentMessage, attrs waBinary.Attrs, includeDeviceIdentity bool) []waBinary.Node {
+	var extraParams nodeExtraParams
+	if len(msg.bizNodes) > 0 {
+		biz := cloneNodes(msg.bizNodes)
+		extraParams.additionalNodes = &biz
+	}
+	return cli.getMessageContent(encrypted, msg.wa, attrs, includeDeviceIdentity, extraParams)
 }
