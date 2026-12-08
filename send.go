@@ -474,7 +474,7 @@ func (cli *Client) sendMessage(ctx context.Context, to types.JID, message *waE2E
 
 	// Peer message retries aren't implemented yet
 	if !req.Peer {
-		err = cli.addRecentMessage(ctx, to, req.ID, message, nil)
+		err = cli.addRecentMessageWithBiz(ctx, to, req.ID, message, nil, callerBizNodes(req.AdditionalNodes))
 		if err != nil {
 			if classifyDelivery {
 				err = &MessageStoreError{cause: err}
@@ -1126,49 +1126,8 @@ func getMediaTypeFromMessage(msg *waE2E.Message) string {
 	}
 }
 
-// unwrapButtonContainer opens the same wrappers as events.UnwrapMessage except
-// DocumentWithCaptionMessage. Callers that wrap a list or buttons message in it
-// send their own biz node, and a second one generated here would change what
-// reaches WhatsApp. DeviceSentMessage must stay open: retries to our own devices
-// wrap the stored message in it and rebuild the node without the caller's nodes.
-func unwrapButtonContainer(msg *waE2E.Message) *waE2E.Message {
-	for {
-		var inner *waE2E.Message
-		switch {
-		case msg.GetDeviceSentMessage().GetMessage() != nil:
-			inner = msg.GetDeviceSentMessage().GetMessage()
-		case msg.GetBotInvokeMessage().GetMessage() != nil:
-			inner = msg.GetBotInvokeMessage().GetMessage()
-		case msg.GetEphemeralMessage().GetMessage() != nil:
-			inner = msg.GetEphemeralMessage().GetMessage()
-		case msg.GetViewOnceMessage().GetMessage() != nil:
-			inner = msg.GetViewOnceMessage().GetMessage()
-		case msg.GetViewOnceMessageV2().GetMessage() != nil:
-			inner = msg.GetViewOnceMessageV2().GetMessage()
-		case msg.GetViewOnceMessageV2Extension().GetMessage() != nil:
-			inner = msg.GetViewOnceMessageV2Extension().GetMessage()
-		case msg.GetSpoilerMessage().GetMessage() != nil:
-			inner = msg.GetSpoilerMessage().GetMessage()
-		case msg.GetGroupMentionedMessage().GetMessage() != nil:
-			inner = msg.GetGroupMentionedMessage().GetMessage()
-		case msg.GetAudioStickerMessage().GetMessage() != nil:
-			inner = msg.GetAudioStickerMessage().GetMessage()
-		case msg.GetLottieStickerMessage().GetMessage() != nil:
-			inner = msg.GetLottieStickerMessage().GetMessage()
-		case msg.GetEditedMessage().GetMessage() != nil:
-			inner = msg.GetEditedMessage().GetMessage()
-		default:
-			return msg
-		}
-		if inner == msg {
-			return msg
-		}
-		msg = inner
-	}
-}
-
 func getButtonTypeFromMessage(msg *waE2E.Message) string {
-	msg = unwrapButtonContainer(msg)
+	msg = events.UnwrapMessage(msg)
 	switch {
 	case msg.ButtonsMessage != nil:
 		return "buttons"
@@ -1180,7 +1139,7 @@ func getButtonTypeFromMessage(msg *waE2E.Message) string {
 }
 
 func getButtonAttributes(msg *waE2E.Message) waBinary.Attrs {
-	msg = unwrapButtonContainer(msg)
+	msg = events.UnwrapMessage(msg)
 	switch {
 	case msg.TemplateMessage != nil:
 		return waBinary.Attrs{}
@@ -1287,6 +1246,30 @@ func (cli *Client) preparePeerMessageNode(
 	}, nil
 }
 
+func hasBizNode(nodes []waBinary.Node) bool {
+	for _, node := range nodes {
+		if node.Tag == "biz" {
+			return true
+		}
+	}
+	return false
+}
+
+// callerBizNodes returns a copy of the biz nodes in the caller's additional
+// nodes, so retries can send the same biz metadata as the original message.
+func callerBizNodes(additional *[]waBinary.Node) []waBinary.Node {
+	if additional == nil {
+		return nil
+	}
+	var biz []waBinary.Node
+	for _, node := range *additional {
+		if node.Tag == "biz" {
+			biz = append(biz, node)
+		}
+	}
+	return biz
+}
+
 func (cli *Client) getMessageContent(
 	baseNode waBinary.Node,
 	message *waE2E.Message,
@@ -1339,7 +1322,10 @@ func (cli *Client) getMessageContent(
 		content = withGroupStatusMeta(content)
 	}
 
-	if buttonType := getButtonTypeFromMessage(message); buttonType != "" {
+	// Callers that send their own biz node (e.g. a list wrapped in
+	// DocumentWithCaptionMessage with type=product_list) know what WhatsApp
+	// expects; a second generated node would change what reaches the recipient.
+	if buttonType := getButtonTypeFromMessage(message); buttonType != "" && !hasBizNode(content) {
 		content = append(content, waBinary.Node{
 			Tag: "biz",
 			Content: []waBinary.Node{{
