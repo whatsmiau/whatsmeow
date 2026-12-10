@@ -762,19 +762,7 @@ func (cli *Client) SetDisappearingTimer(ctx context.Context, chat types.JID, tim
 			},
 		})
 	case types.GroupServer:
-		if timer == 0 {
-			_, err = cli.sendGroupIQ(ctx, iqSet, chat, waBinary.Node{Tag: "not_ephemeral"})
-		} else {
-			_, err = cli.sendGroupIQ(ctx, iqSet, chat, waBinary.Node{
-				Tag: "ephemeral",
-				Attrs: waBinary.Attrs{
-					"expiration": strconv.Itoa(int(timer.Seconds())),
-				},
-			})
-			if errors.Is(err, ErrIQBadRequest) {
-				err = wrapIQError(ErrInvalidDisappearingTimer, err)
-			}
-		}
+		err = setGroupDisappearingTimer(ctx, cli, chat, timer)
 	default:
 		err = fmt.Errorf("can't set disappearing time in a %s chat", chat.Server)
 	}
